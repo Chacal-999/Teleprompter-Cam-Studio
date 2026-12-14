@@ -1,0 +1,1737 @@
+<!DOCTYPE html>
+<html lang="pt-BR" class="dark">
+<head>
+    <link rel="manifest" href="./manifest.json">
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <!-- Meta tags PWA para iOS e Android -->
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="Teleprompter Cam">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="theme-color" content="#000000">
+    <title>Teleprompter Cam Studio</title>
+
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Inter -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+                    },
+                    colors: {
+                        oled: '#000000',
+                        surface: '#111113',
+                        surfaceLight: '#1c1c1f',
+                        amberStudio: '#F59E0B',
+                        recRed: '#EF4444'
+                    }
+                }
+            }
+        }
+    </script>
+
+    <style>
+        /* Suporte nativo a Safe Areas (Notch, Dynamic Island e Home Indicator) */
+        :root {
+            --sat: env(safe-area-inset-top, 0px);
+            --sab: env(safe-area-inset-bottom, 0px);
+            --sal: env(safe-area-inset-left, 0px);
+            --sar: env(safe-area-inset-right, 0px);
+        }
+
+        html, body {
+            background-color: #000000;
+            color: #ffffff;
+            overscroll-behavior-y: none;
+            -webkit-tap-highlight-color: transparent;
+            touch-action: manipulation;
+        }
+
+        .pt-safe { padding-top: max(12px, var(--sat)); }
+        .pb-safe { padding-bottom: max(16px, var(--sab)); }
+        .pl-safe { padding-left: max(16px, var(--sal)); }
+        .pr-safe { padding-right: max(16px, var(--sar)); }
+
+        /* Ocultar barras de rolagem mantendo fluidez nativa */
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+        /* Espelhamento natural para câmera frontal (preview apenas) */
+        .cam-mirror-front {
+            transform: scaleX(-1);
+        }
+
+        /* Espelhamento do texto do teleprompter (vidro refletor / beam splitter) */
+        .text-mirror-h { transform: scaleX(-1); }
+        .text-mirror-v { transform: scaleY(-1); }
+        .text-mirror-both { transform: scale(-1, -1); }
+
+        /* Sombra de alto contraste para leitura nítida sobre o vídeo ao vivo */
+        .prompter-legible-shadow {
+            text-shadow:
+                0 2px 6px rgba(0, 0, 0, 0.95),
+                0 0 20px rgba(0, 0, 0, 0.85),
+                0 1px 2px rgba(0, 0, 0, 1);
+        }
+
+        /* Sliders táteis ergonômicos para o polegar */
+        input[type=range].mobile-slider {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 100%;
+            height: 36px;
+            background: transparent;
+            cursor: pointer;
+        }
+        input[type=range].mobile-slider::-webkit-slider-runnable-track {
+            width: 100%;
+            height: 8px;
+            background: #27272a;
+            border-radius: 999px;
+        }
+        input[type=range].mobile-slider::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            height: 26px;
+            width: 26px;
+            border-radius: 50%;
+            background: #F59E0B;
+            border: 3px solid #000000;
+            margin-top: -9px;
+            box-shadow: 0 2px 10px rgba(245, 158, 11, 0.45);
+            transition: transform 0.1s ease;
+        }
+        input[type=range].mobile-slider:active::-webkit-slider-thumb {
+            transform: scale(1.2);
+        }
+
+        /* Animações de Gaveta Inferior (Bottom Sheet) */
+        .sheet-backdrop { transition: opacity 0.25s ease; }
+        .sheet-panel { transition: transform 0.3s cubic-bezier(0.32, 0.72, 0, 1); }
+        .sheet-closed .sheet-backdrop {
+            opacity: 0;
+            pointer-events: none;
+        }
+        .sheet-closed .sheet-panel {
+            transform: translateY(100%);
+        }
+
+        /* Animação do feedback central de toque */
+        @keyframes tapPulse {
+            0% { transform: scale(0.7); opacity: 0.95; }
+            70% { transform: scale(1.15); opacity: 0.85; }
+            100% { transform: scale(1.3); opacity: 0; }
+        }
+        .animate-tap-feedback {
+            animation: tapPulse 0.55s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+        }
+
+        /* Botão REC estilo câmera nativa */
+        .rec-btn-inner {
+            transition: all 0.22s cubic-bezier(0.34, 1.56, 0.64, 1);
+        }
+        .rec-recording .rec-btn-inner {
+            width: 26px;
+            height: 26px;
+            border-radius: 6px;
+        }
+    </style>
+</head>
+<body class="bg-oled text-white font-sans antialiased select-none">
+
+    <!-- =====================================================================
+         TOAST DE NOTIFICAÇÃO MOBILE (SAFE AREA TOP)
+    ====================================================================== -->
+    <div id="toast-box" class="fixed top-4 inset-x-4 z-[80] pt-safe flex justify-center pointer-events-none"></div>
+
+    <!-- =====================================================================
+         TELA 1: EDITOR DE ROTEIROS (MOBILE-FIRST)
+    ====================================================================== -->
+    <div id="editor-view" class="min-h-[100dvh] flex flex-col bg-oled">
+        
+        <!-- Cabeçalho Limpo com Seletor em Pílula e Botão + Novo -->
+        <header class="pt-safe px-4 pb-3 bg-surface/95 backdrop-blur-md border-b border-zinc-800/80 sticky top-0 z-20">
+            <div class="flex items-center justify-between gap-2.5">
+                <!-- Pílula Seletora de Roteiros -->
+                <button id="btn-open-scripts-sheet" class="flex-1 min-h-[48px] px-4 py-2 rounded-full bg-surfaceLight active:bg-zinc-700 border border-zinc-800 flex items-center justify-between gap-2 text-left transition">
+                    <div class="flex items-center gap-2.5 overflow-hidden">
+                        <span class="w-2.5 h-2.5 rounded-full bg-amberStudio shrink-0"></span>
+                        <span id="current-script-badge" class="font-semibold text-sm text-white truncate">Roteiro de Gravação</span>
+                    </div>
+                    <svg class="w-4 h-4 text-zinc-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+                </button>
+
+                <!-- Botão + Novo -->
+                <button id="btn-quick-new" class="min-h-[48px] px-4 rounded-full bg-surfaceLight active:bg-zinc-700 border border-zinc-800 flex items-center justify-center gap-1.5 text-amberStudio font-bold text-xs shrink-0 transition">
+                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
+                    <span>Novo</span>
+                </button>
+            </div>
+
+            <!-- Título Editável + Métricas Compactas -->
+            <div class="mt-2.5 flex items-center justify-between gap-2">
+                <input type="text" id="script-title-input" placeholder="Título do roteiro..." value="Roteiro de Gravação"
+                    class="bg-transparent text-xs font-medium text-zinc-300 focus:text-white focus:outline-none border-b border-transparent focus:border-amberStudio py-1 flex-1 truncate">
+                
+                <div class="flex items-center gap-2 text-[11px] font-medium text-zinc-400 bg-black/70 px-3 py-1 rounded-full border border-zinc-800/80 shrink-0">
+                    <span><strong id="stat-words" class="text-zinc-200">0</strong> pal.</span>
+                    <span class="text-zinc-700">•</span>
+                    <span class="text-amberStudio font-semibold" id="stat-time">00:00</span>
+                </div>
+            </div>
+        </header>
+
+        <!-- Barra de Ações Rápidas do Texto -->
+        <div class="px-4 py-2.5 flex items-center gap-2 border-b border-zinc-900 bg-oled">
+            <button id="btn-paste-clipboard" class="min-h-[42px] px-3.5 rounded-xl bg-surfaceLight active:bg-zinc-700 text-xs font-semibold text-zinc-200 flex items-center gap-1.5 transition">
+                <svg class="w-3.5 h-3.5 text-amberStudio" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg>
+                Colar Texto
+            </button>
+
+            <button id="btn-sample-text" class="min-h-[42px] px-3.5 rounded-xl bg-surfaceLight active:bg-zinc-700 text-xs font-semibold text-zinc-300 flex items-center gap-1.5 transition">
+                <svg class="w-3.5 h-3.5 text-amberStudio" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></svg>
+                Exemplo
+            </button>
+
+            <button id="btn-clear-editor" class="ml-auto min-h-[42px] px-3 rounded-xl text-xs font-medium text-zinc-500 active:text-red-400 active:bg-red-500/10 flex items-center gap-1 transition">
+                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
+                Limpar
+            </button>
+        </div>
+
+        <!-- Área Principal de Texto (Fonte 18px) -->
+        <main class="flex-1 flex flex-col relative">
+            <textarea id="script-textarea" placeholder="Digite ou cole o roteiro do seu vídeo aqui...&#10;&#10;Dica: Ao abrir a câmera, você poderá ajustar a transparência do fundo para ler com nitidez enquanto olha direto para a lente."
+                class="w-full flex-1 bg-oled text-white p-4 sm:p-6 text-[18px] leading-relaxed resize-none focus:outline-none select-text placeholder:text-zinc-600"></textarea>
+        </main>
+
+        <!-- Barra Inferior Fixa (Alcance do Polegar) -->
+        <footer class="pb-safe pt-3 px-4 bg-surface/95 backdrop-blur-lg border-t border-zinc-800/80 sticky bottom-0 z-20 flex items-center gap-3">
+            <!-- Botão Ajustes -->
+            <button id="btn-editor-settings" class="w-14 h-14 rounded-2xl bg-surfaceLight active:bg-zinc-700 border border-zinc-700/70 flex items-center justify-center text-zinc-200 shrink-0 transition" aria-label="Configurações">
+                <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            </button>
+
+            <!-- Botão Principal: Abrir Câmera / Prompter -->
+            <button id="btn-launch-studio" class="flex-1 h-14 rounded-2xl bg-amberStudio active:bg-amber-400 text-black font-extrabold text-sm sm:text-base tracking-wide shadow-lg shadow-amber-500/20 flex items-center justify-center gap-2.5 transition active:scale-[0.98]">
+                <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m22 8-6 4 6 4V8Z"/><rect width="14" height="12" x="2" y="6" rx="2" ry="2"/></svg>
+                <span>ABRIR CÂMERA / PROMPTER</span>
+            </button>
+        </footer>
+    </div>
+
+    <!-- =====================================================================
+         TELA 2: CÂMERA + TELEPROMPTER OVERLAY (100dvh)
+    ====================================================================== -->
+    <div id="studio-view" class="fixed inset-0 z-40 hidden flex-col bg-oled text-white overflow-hidden h-[100dvh]">
+        
+        <!-- CAMADA 0: PREVIEW DA CÂMERA AO VIVO EM TELA CHEIA -->
+        <video id="camera-preview" autoplay playsinline muted class="fixed inset-0 w-full h-full object-cover z-0 cam-mirror-front hidden"></video>
+
+        <!-- CAMADA 1: OVERLAY DE CONTRASTE AJUSTÁVEL SOBRE A CÂMERA -->
+        <div id="camera-contrast-overlay" class="fixed inset-0 z-[5] pointer-events-none transition-colors duration-200" style="background-color: rgba(0, 0, 0, 0.55);"></div>
+
+        <!-- BANNER / CARTÃO DE FALLBACK SE A CÂMERA FALHAR OU FOR NEGADA -->
+        <div id="camera-error-banner" class="fixed top-20 inset-x-4 z-30 pt-safe hidden">
+            <div class="bg-surface/95 border border-amberStudio/40 backdrop-blur-xl rounded-2xl p-3.5 shadow-2xl flex items-start gap-3">
+                <div class="w-9 h-9 rounded-xl bg-amberStudio/15 text-amberStudio flex items-center justify-center shrink-0 mt-0.5">
+                    <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                </div>
+                <div class="flex-1 text-xs">
+                    <p id="camera-error-title" class="font-bold text-white">Modo Apenas Texto Ativo</p>
+                    <p id="camera-error-msg" class="text-zinc-400 mt-0.5 leading-relaxed">Câmera indisponível ou permissão negada. Você pode ler seu roteiro normalmente.</p>
+                    <div class="mt-2.5 flex items-center gap-2">
+                        <button id="btn-retry-camera" class="px-3 py-1.5 rounded-lg bg-amberStudio text-black font-bold text-[11px]">
+                            Tentar Câmera Novamente
+                        </button>
+                        <button id="btn-dismiss-cam-banner" class="px-2.5 py-1.5 rounded-lg bg-surfaceLight text-zinc-300 font-medium text-[11px]">
+                            Ocultar
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- OVERLAY DE CONTAGEM REGRESSIVA -->
+        <div id="countdown-layer" class="fixed inset-0 z-50 hidden flex-col items-center justify-center bg-black/80 backdrop-blur-md">
+            <span id="countdown-digit" class="text-8xl font-black text-amberStudio tracking-tighter">3</span>
+            <p class="text-zinc-300 text-xs uppercase tracking-[0.22em] mt-4 font-bold">Olhe para a lente da câmera...</p>
+            <button id="btn-skip-countdown" class="mt-8 min-h-[48px] px-6 rounded-2xl bg-surfaceLight active:bg-zinc-700 text-sm font-semibold text-white border border-zinc-700">
+                Iniciar Agora
+            </button>
+        </div>
+
+        <!-- FEEDBACK VISUAL CENTRAL DE TOQUE (PLAY/PAUSE DO TEXTO) -->
+        <div id="tap-feedback-icon" class="fixed inset-0 z-30 pointer-events-none hidden items-center justify-center">
+            <div class="w-20 h-20 rounded-full bg-black/75 border border-white/20 backdrop-blur-md flex items-center justify-center text-amberStudio shadow-2xl">
+                <svg id="tap-feedback-svg" class="w-9 h-9 fill-current" viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+            </div>
+        </div>
+
+        <!-- CAMADA 2: LINHA GUIA DE LEITURA (ALINHADA COM A LENTE FRONTAL) -->
+        <div id="camera-guide-line" class="fixed inset-x-0 pointer-events-none z-20 flex items-center justify-between px-2 transition-all duration-300" style="top: 18%;">
+            <div class="text-amberStudio">
+                <svg class="w-4 h-4 fill-current" viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+            </div>
+            <div class="flex-1 h-14 border-y border-amberStudio/40 bg-amberStudio/[0.06] mx-1.5 rounded-xl flex items-center justify-end pr-2.5">
+                <span class="text-[9px] uppercase tracking-widest text-amberStudio font-extrabold bg-black/50 px-1.5 py-0.5 rounded">Olho na Lente</span>
+            </div>
+            <div class="text-amberStudio">
+                <svg class="w-4 h-4 fill-current rotate-180" viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+            </div>
+        </div>
+
+        <!-- CAMADA 2: ÁREA DE ROLAGEM DO TEXTO (60FPS + GESTOS TÁTEIS) -->
+        <div id="prompter-scroller" class="w-full h-full overflow-y-scroll no-scrollbar relative z-10">
+            <div id="prompter-mirror-box" class="w-full min-h-full flex justify-center origin-center">
+                <div id="prompter-column" class="w-full px-5 sm:px-10 max-w-2xl">
+                    <!-- Espaço superior dinâmico alinhado com a guia -->
+                    <div id="spacer-top" class="h-[18vh]"></div>
+                    
+                    <!-- Texto do Roteiro com Sombra Legível -->
+                    <div id="prompter-text-display" class="font-bold leading-[1.35] tracking-normal whitespace-pre-wrap break-words text-white prompter-legible-shadow" style="font-size: 36px;">
+                    </div>
+                    
+                    <!-- Espaço final -->
+                    <div class="h-[78vh] flex flex-col items-center justify-start pt-16 opacity-60">
+                        <span class="text-xs uppercase tracking-[0.25em] font-bold prompter-legible-shadow">— Fim do Roteiro —</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- =================================================================
+             CAMADA 3: BARRA SUPERIOR ESTILO CÂMERA PROFISSIONAL (SAFE AREA TOP)
+        ================================================================== -->
+        <div id="studio-hud-top" class="fixed top-0 inset-x-0 z-30 pt-safe px-3.5 pb-4 bg-gradient-to-b from-black/85 via-black/45 to-transparent flex items-center justify-between gap-2">
+            <!-- Botão Voltar ao Editor -->
+            <button id="btn-close-studio" class="min-h-[48px] px-3.5 rounded-2xl bg-black/65 active:bg-zinc-800 border border-white/15 backdrop-blur-md text-xs font-bold text-white flex items-center gap-1.5 shadow-lg">
+                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+                <span>Editor</span>
+            </button>
+
+            <!-- Cronômetro REC Pulsante (Centro) -->
+            <div id="rec-timer-pill" class="min-h-[42px] px-3.5 rounded-full bg-black/70 border border-white/15 backdrop-blur-md flex items-center gap-2 shadow-lg">
+                <span id="rec-dot" class="w-2.5 h-2.5 rounded-full bg-zinc-500"></span>
+                <span id="rec-timer-text" class="text-xs font-mono font-extrabold tracking-wider text-zinc-200">00:00</span>
+            </div>
+
+            <!-- Controles da Câmera (Ligar/Desligar e Alternar Frontal/Traseira) -->
+            <div class="flex items-center gap-2">
+                <!-- Botão Ligar / Desligar Câmera -->
+                <button id="btn-toggle-camera" class="w-12 h-12 rounded-2xl bg-black/65 active:bg-zinc-800 border border-white/15 backdrop-blur-md flex items-center justify-center text-amberStudio shadow-lg" aria-label="Ligar ou desligar câmera">
+                    <svg id="icon-cam-state" class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m22 8-6 4 6 4V8Z"/><rect width="14" height="12" x="2" y="6" rx="2" ry="2"/></svg>
+                </button>
+
+                <!-- Botão Alternar Câmera Frontal / Traseira -->
+                <button id="btn-switch-camera" class="w-12 h-12 rounded-2xl bg-black/65 active:bg-zinc-800 border border-white/15 backdrop-blur-md flex items-center justify-center text-white shadow-lg" aria-label="Alternar câmera frontal ou traseira">
+                    <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 19H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5"/><path d="M13 5h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-5"/><circle cx="12" cy="12" r="3"/><path d="m18 22-3-3 3-3"/><path d="m6 2 3 3-3 3"/></svg>
+                </button>
+            </div>
+        </div>
+
+        <!-- =================================================================
+             CAMADA 3: BARRA INFERIOR ESTILO CÂMERA PROFISSIONAL (SAFE AREA BOTTOM)
+        ================================================================== -->
+        <div id="studio-hud-bottom" class="fixed bottom-0 inset-x-0 z-30 pb-safe pt-6 px-4 bg-gradient-to-t from-black/95 via-black/70 to-transparent">
+            <div class="max-w-md mx-auto flex flex-col gap-3">
+                
+                <!-- Linha de Status Rápido (Velocidade + Opacidade + Progresso) -->
+                <div class="flex items-center justify-center gap-3 text-[11px] font-semibold text-zinc-300">
+                    <span class="bg-black/60 border border-white/10 px-2.5 py-1 rounded-full backdrop-blur-md">
+                        Vel: <strong id="hud-speed-badge" class="text-amberStudio">3.5x</strong>
+                    </span>
+                    <span class="bg-black/60 border border-white/10 px-2.5 py-1 rounded-full backdrop-blur-md">
+                        Fundo: <strong id="hud-opacity-badge" class="text-amberStudio">55%</strong>
+                    </span>
+                    <span class="bg-black/60 border border-white/10 px-2.5 py-1 rounded-full backdrop-blur-md font-mono">
+                        <span id="hud-progress-pct">0%</span>
+                    </span>
+                </div>
+
+                <!-- Controles Principais: Reiniciar | Play/Pause Texto | REC Vídeo | Ajustes -->
+                <div class="flex items-center justify-between gap-2 px-1">
+                    
+                    <!-- 1. Botão Reiniciar Texto -->
+                    <button id="btn-restart" class="w-13 h-13 min-w-[52px] min-h-[52px] rounded-2xl bg-black/70 active:bg-zinc-800 border border-white/15 backdrop-blur-md flex items-center justify-center text-zinc-200 shadow-lg" aria-label="Reiniciar roteiro">
+                        <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
+                    </button>
+
+                    <!-- 2. Botão Play / Pause do Texto (Sem precisar gravar) -->
+                    <button id="btn-text-toggle" class="w-14 h-14 rounded-2xl bg-black/70 active:bg-zinc-800 border border-amberStudio/40 backdrop-blur-md flex flex-col items-center justify-center text-amberStudio shadow-lg" aria-label="Pausar ou rolar texto">
+                        <svg id="text-toggle-icon" class="w-5 h-5 fill-current" viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+                        <span id="text-toggle-label" class="text-[9px] font-bold uppercase tracking-wider mt-0.5">Texto</span>
+                    </button>
+
+                    <!-- 3. BOTÃO CENTRAL VERMELHO DE GRAVAR / PARAR VÍDEO (REC) -->
+                    <button id="btn-record-toggle" class="w-[74px] h-[74px] rounded-full border-4 border-white bg-black/30 backdrop-blur-sm flex items-center justify-center shadow-2xl active:scale-95 transition shrink-0" aria-label="Gravar ou Parar Vídeo">
+                        <div class="rec-btn-inner w-[56px] h-[56px] rounded-full bg-recRed shadow-inner"></div>
+                    </button>
+
+                    <!-- 4. Botão Ajustes Rápidos (Engrenagem) -->
+                    <button id="btn-open-settings-sheet" class="w-14 h-14 rounded-2xl bg-black/70 active:bg-zinc-800 border border-white/15 backdrop-blur-md flex flex-col items-center justify-center text-white shadow-lg" aria-label="Ajustes">
+                        <svg class="w-5 h-5 text-amberStudio" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+                        <span class="text-[9px] font-bold uppercase tracking-wider mt-0.5 text-zinc-300">Ajustes</span>
+                    </button>
+
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- =====================================================================
+         MODAL DE REVISÃO DO VÍDEO GRAVADO (PLAYER + SALVAR + COMPARTILHAR)
+    ====================================================================== -->
+    <div id="review-modal" class="fixed inset-0 z-[60] hidden flex-col bg-oled text-white">
+        <header class="pt-safe px-4 pb-3 bg-surface border-b border-zinc-800 flex items-center justify-between">
+            <div>
+                <h2 class="text-base font-extrabold text-white">Revisão da Gravação</h2>
+                <p id="review-meta-info" class="text-xs text-zinc-400">Pronto para salvar ou compartilhar</p>
+            </div>
+            <button id="btn-discard-video" class="min-h-[44px] px-3.5 rounded-xl bg-red-500/15 active:bg-red-500/25 text-red-400 text-xs font-bold flex items-center gap-1.5">
+                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
+                Descartar
+            </button>
+        </header>
+
+        <!-- Player de Vídeo Integrado -->
+        <main class="flex-1 bg-black flex items-center justify-center p-4 overflow-hidden">
+            <video id="recorded-video-player" controls playsinline class="w-full h-full max-h-[68dvh] rounded-2xl bg-zinc-950 object-contain border border-zinc-800 shadow-2xl"></video>
+        </main>
+
+        <!-- Barra Inferior de Ações do Vídeo -->
+        <footer class="pb-safe pt-3 px-4 bg-surface border-t border-zinc-800 flex flex-col gap-2.5">
+            <div class="grid grid-cols-2 gap-3">
+                <!-- Botão Baixar / Salvar -->
+                <button id="btn-download-video" class="min-h-[54px] rounded-2xl bg-amberStudio active:bg-amber-400 text-black font-extrabold text-sm flex items-center justify-center gap-2 shadow-lg shadow-amber-500/20 transition">
+                    <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
+                    <span>Salvar Vídeo</span>
+                </button>
+
+                <!-- Botão Compartilhar (Web Share API) -->
+                <button id="btn-share-video" class="min-h-[54px] rounded-2xl bg-surfaceLight active:bg-zinc-700 border border-zinc-700 text-white font-bold text-sm flex items-center justify-center gap-2 transition">
+                    <svg class="w-5 h-5 text-amberStudio" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" x2="15.42" y1="13.51" y2="17.49"/><line x1="15.41" x2="8.59" y1="6.51" y2="10.49"/></svg>
+                    <span>Compartilhar</span>
+                </button>
+            </div>
+
+            <button id="btn-record-again" class="min-h-[48px] w-full rounded-2xl bg-transparent active:bg-zinc-800 text-zinc-300 font-semibold text-xs">
+                Voltar para Câmera e Gravar Novamente
+            </button>
+        </footer>
+    </div>
+
+    <!-- =====================================================================
+         GAVETA INFERIOR (BOTTOM SHEET): AJUSTES DO ESTÚDIO
+    ====================================================================== -->
+    <div id="settings-sheet" class="fixed inset-0 z-50 sheet-closed pointer-events-none">
+        <div id="settings-backdrop" class="sheet-backdrop fixed inset-0 bg-black/75 backdrop-blur-sm pointer-events-auto"></div>
+        
+        <div class="sheet-panel fixed bottom-0 inset-x-0 bg-surface border-t border-zinc-800 rounded-t-3xl pb-safe pt-3 px-5 max-h-[88dvh] overflow-y-auto pointer-events-auto shadow-2xl">
+            <div class="w-10 h-1.5 bg-zinc-700 rounded-full mx-auto mb-4"></div>
+
+            <div class="flex items-center justify-between mb-5">
+                <h2 class="text-base font-bold text-white">Ajustes da Câmera e Texto</h2>
+                <button id="btn-close-settings-sheet" class="min-h-[40px] px-4 rounded-xl bg-surfaceLight text-xs font-bold text-amberStudio">
+                    Pronto
+                </button>
+            </div>
+
+            <div class="space-y-6 pb-4">
+                <!-- 1. Opacidade do Fundo da Câmera -->
+                <div>
+                    <div class="flex justify-between items-center mb-1">
+                        <span class="text-xs font-semibold uppercase tracking-wider text-zinc-400">Escurecer Fundo da Câmera</span>
+                        <span id="sheet-opacity-val" class="text-sm font-mono font-bold text-amberStudio">55%</span>
+                    </div>
+                    <input type="range" id="sheet-opacity-slider" min="20" max="95" value="55" class="mobile-slider">
+                    <div class="flex justify-between text-[10px] text-zinc-500 -mt-1">
+                        <span>20% (Mais vídeo)</span>
+                        <span>95% (Máxima leitura)</span>
+                    </div>
+                </div>
+
+                <!-- 2. Velocidade de Rolagem -->
+                <div>
+                    <div class="flex justify-between items-center mb-1">
+                        <span class="text-xs font-semibold uppercase tracking-wider text-zinc-400">Velocidade do Texto</span>
+                        <span id="sheet-speed-val" class="text-sm font-mono font-bold text-amberStudio">3.5x</span>
+                    </div>
+                    <input type="range" id="sheet-speed-slider" min="10" max="100" value="35" class="mobile-slider">
+                </div>
+
+                <!-- 3. Tamanho da Fonte -->
+                <div>
+                    <div class="flex justify-between items-center mb-1">
+                        <span class="text-xs font-semibold uppercase tracking-wider text-zinc-400">Tamanho da Letra</span>
+                        <span id="sheet-font-val" class="text-sm font-mono font-bold text-amberStudio">36px</span>
+                    </div>
+                    <input type="range" id="sheet-font-slider" min="22" max="68" value="36" class="mobile-slider">
+                </div>
+
+                <!-- 4. Posição da Guia (Olho na Lente) -->
+                <div>
+                    <span class="block text-xs font-semibold uppercase tracking-wider text-zinc-400 mb-2">Posição da Guia (Olho na Lente)</span>
+                    <div class="grid grid-cols-3 gap-2">
+                        <button data-guide-pos="18" class="guide-pos-btn min-h-[48px] rounded-xl border text-xs font-semibold transition">
+                            Topo (18%)
+                        </button>
+                        <button data-guide-pos="30" class="guide-pos-btn min-h-[48px] rounded-xl border text-xs font-semibold transition">
+                            Superior (30%)
+                        </button>
+                        <button data-guide-pos="50" class="guide-pos-btn min-h-[48px] rounded-xl border text-xs font-semibold transition">
+                            Centro (50%)
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 5. Qualidade da Câmera (720p / 1080p) -->
+                <div>
+                    <span class="block text-xs font-semibold uppercase tracking-wider text-zinc-400 mb-2">Resolução de Vídeo Preferida</span>
+                    <div class="grid grid-cols-2 gap-2.5">
+                        <button data-res-val="720" class="res-btn min-h-[48px] rounded-xl border text-xs font-semibold transition">
+                            HD (720p)
+                        </button>
+                        <button data-res-val="1080" class="res-btn min-h-[48px] rounded-xl border text-xs font-semibold transition">
+                            Full HD (1080p)
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 6. Contagem Regressiva antes de Gravar -->
+                <div>
+                    <span class="block text-xs font-semibold uppercase tracking-wider text-zinc-400 mb-2">Contagem Regressiva</span>
+                    <div class="grid grid-cols-3 gap-2">
+                        <button data-cd-val="0" class="cd-btn min-h-[48px] rounded-xl border text-xs font-semibold transition">
+                            0s (Direto)
+                        </button>
+                        <button data-cd-val="3" class="cd-btn min-h-[48px] rounded-xl border text-xs font-semibold transition">
+                            3 segundos
+                        </button>
+                        <button data-cd-val="5" class="cd-btn min-h-[48px] rounded-xl border text-xs font-semibold transition">
+                            5 segundos
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 7. Espelhamento do Texto (Vidro Refletor) -->
+                <div>
+                    <span class="block text-xs font-semibold uppercase tracking-wider text-zinc-400 mb-2">Espelhar Texto (Beam Splitter)</span>
+                    <div class="grid grid-cols-2 gap-2.5">
+                        <button id="btn-sheet-mirror-h" class="min-h-[48px] px-3 rounded-xl border border-zinc-800 bg-surfaceLight text-xs font-semibold flex items-center justify-center gap-2 transition">
+                            Horizontal
+                        </button>
+                        <button id="btn-sheet-mirror-v" class="min-h-[48px] px-3 rounded-xl border border-zinc-800 bg-surfaceLight text-xs font-semibold flex items-center justify-center gap-2 transition">
+                            Vertical
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- =====================================================================
+         GAVETA INFERIOR (BOTTOM SHEET): MEUS ROTEIROS
+    ====================================================================== -->
+    <div id="scripts-sheet" class="fixed inset-0 z-50 sheet-closed pointer-events-none">
+        <div id="scripts-backdrop" class="sheet-backdrop fixed inset-0 bg-black/75 backdrop-blur-sm pointer-events-auto"></div>
+        
+        <div class="sheet-panel fixed bottom-0 inset-x-0 bg-surface border-t border-zinc-800 rounded-t-3xl pb-safe pt-3 px-5 max-h-[80dvh] flex flex-col pointer-events-auto shadow-2xl">
+            <div class="w-10 h-1.5 bg-zinc-700 rounded-full mx-auto mb-4 shrink-0"></div>
+
+            <div class="flex items-center justify-between mb-4 shrink-0">
+                <h2 class="text-base font-bold text-white">Meus Roteiros</h2>
+                <button id="btn-sheet-new-script" class="min-h-[44px] px-4 rounded-xl bg-amberStudio text-black text-xs font-bold flex items-center gap-1.5">
+                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 5v14M5 12h14"/></svg>
+                    Novo Roteiro
+                </button>
+            </div>
+
+            <div id="mobile-scripts-list" class="flex-1 overflow-y-auto space-y-2 pb-4"></div>
+        </div>
+    </div>
+
+    <!-- =====================================================================
+         JAVASCRIPT: CÂMERA, MEDIARECORDER, TELEPROMPTER 60FPS, GESTOS E WAKE LOCK
+    ====================================================================== -->
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            const STORAGE_SCRIPTS = 'tp_cam_studio_scripts_v1';
+            const STORAGE_PREFS = 'tp_cam_studio_prefs_v1';
+
+            const SAMPLE_SCRIPT = `Olá! Seja muito bem-vindo ao nosso canal.
+
+Hoje eu estou gravando este vídeo usando o Teleprompter Cam Studio direto no meu celular.
+
+Repare como meus olhos ficam alinhados bem próximos à lente da câmera enquanto o texto desliza suavemente na tela.
+
+Aqui vão 3 dicas rápidas para sua gravação ficar perfeita:
+
+1. Ajuste a opacidade do fundo nos Ajustes para ver seu enquadramento e ainda ler cada palavra com total nitidez.
+
+2. Se errar uma frase durante a gravação, basta deslizar o dedo na tela para voltar ao ponto exato.
+
+3. Ao apertar o botão vermelho novamente, você pode assistir ao resultado na hora e salvar direto na galeria.
+
+Vamos começar a gravar!`;
+
+            // Estado da Aplicação
+            let state = {
+                scripts: [],
+                activeId: null,
+                isStudioOpen: false,
+                isScrolling: false,
+                isRecording: false,
+                cameraEnabled: true,
+                facingMode: 'user',     // 'user' (frontal) | 'environment' (traseira)
+                resolution: 1080,       // 720 | 1080
+                overlayOpacity: 55,     // 20 a 95 (%)
+                speed: 35,              // 10 a 100 (1.0x a 10.0x)
+                fontSize: 36,           // 22 a 68 px
+                guidePos: 18,           // 18, 30, 50 (%)
+                countdown: 3,           // 0, 3, 5
+                mirrorH: false,
+                mirrorV: false,
+                scrollSubPixel: 0
+            };
+
+            // Referências de Mídia e Gravação
+            let mediaStream = null;
+            let mediaRecorder = null;
+            let recordedChunks = [];
+            let recordedBlob = null;
+            let recordedBlobUrl = null;
+            let recordedMimeType = '';
+            let recordedExtension = 'mp4';
+
+            // Timers e Animação
+            let rafId = null;
+            let lastFrameTime = null;
+            let countdownInterval = null;
+            let recTimerInterval = null;
+            let recSeconds = 0;
+            let wakeLockSentinel = null;
+
+            // Variáveis de Gestos Táteis
+            let isUserTouching = false;
+            let wasScrollingBeforeTouch = false;
+            let touchResumeTimeout = null;
+            let initialPinchDistance = null;
+            let initialPinchFont = 36;
+            let touchStartY = 0;
+            let touchMoved = false;
+
+            // Elementos DOM
+            const el = {
+                toastBox: document.getElementById('toast-box'),
+
+                // Tela 1: Editor
+                editorView: document.getElementById('editor-view'),
+                btnOpenScriptsSheet: document.getElementById('btn-open-scripts-sheet'),
+                currentScriptBadge: document.getElementById('current-script-badge'),
+                btnQuickNew: document.getElementById('btn-quick-new'),
+                scriptTitleInput: document.getElementById('script-title-input'),
+                statWords: document.getElementById('stat-words'),
+                statTime: document.getElementById('stat-time'),
+                btnPasteClipboard: document.getElementById('btn-paste-clipboard'),
+                btnSampleText: document.getElementById('btn-sample-text'),
+                btnClearEditor: document.getElementById('btn-clear-editor'),
+                scriptTextarea: document.getElementById('script-textarea'),
+                btnEditorSettings: document.getElementById('btn-editor-settings'),
+                btnLaunchStudio: document.getElementById('btn-launch-studio'),
+
+                // Tela 2: Estúdio (Câmera + Prompter)
+                studioView: document.getElementById('studio-view'),
+                cameraPreview: document.getElementById('camera-preview'),
+                cameraContrastOverlay: document.getElementById('camera-contrast-overlay'),
+                cameraErrorBanner: document.getElementById('camera-error-banner'),
+                cameraErrorTitle: document.getElementById('camera-error-title'),
+                cameraErrorMsg: document.getElementById('camera-error-msg'),
+                btnRetryCamera: document.getElementById('btn-retry-camera'),
+                btnDismissCamBanner: document.getElementById('btn-dismiss-cam-banner'),
+
+                countdownLayer: document.getElementById('countdown-layer'),
+                countdownDigit: document.getElementById('countdown-digit'),
+                btnSkipCountdown: document.getElementById('btn-skip-countdown'),
+
+                tapFeedbackIcon: document.getElementById('tap-feedback-icon'),
+                tapFeedbackSvg: document.getElementById('tap-feedback-svg'),
+
+                cameraGuideLine: document.getElementById('camera-guide-line'),
+                prompterScroller: document.getElementById('prompter-scroller'),
+                prompterMirrorBox: document.getElementById('prompter-mirror-box'),
+                spacerTop: document.getElementById('spacer-top'),
+                prompterTextDisplay: document.getElementById('prompter-text-display'),
+
+                // HUD Superior
+                btnCloseStudio: document.getElementById('btn-close-studio'),
+                recTimerPill: document.getElementById('rec-timer-pill'),
+                recDot: document.getElementById('rec-dot'),
+                recTimerText: document.getElementById('rec-timer-text'),
+                btnToggleCamera: document.getElementById('btn-toggle-camera'),
+                iconCamState: document.getElementById('icon-cam-state'),
+                btnSwitchCamera: document.getElementById('btn-switch-camera'),
+
+                // HUD Inferior
+                hudSpeedBadge: document.getElementById('hud-speed-badge'),
+                hudOpacityBadge: document.getElementById('hud-opacity-badge'),
+                hudProgressPct: document.getElementById('hud-progress-pct'),
+                btnRestart: document.getElementById('btn-restart'),
+                btnTextToggle: document.getElementById('btn-text-toggle'),
+                textToggleIcon: document.getElementById('text-toggle-icon'),
+                textToggleLabel: document.getElementById('text-toggle-label'),
+                btnRecordToggle: document.getElementById('btn-record-toggle'),
+                btnOpenSettingsSheet: document.getElementById('btn-open-settings-sheet'),
+
+                // Modal de Revisão de Vídeo
+                reviewModal: document.getElementById('review-modal'),
+                reviewMetaInfo: document.getElementById('review-meta-info'),
+                recordedVideoPlayer: document.getElementById('recorded-video-player'),
+                btnDiscardVideo: document.getElementById('btn-discard-video'),
+                btnDownloadVideo: document.getElementById('btn-download-video'),
+                btnShareVideo: document.getElementById('btn-share-video'),
+                btnRecordAgain: document.getElementById('btn-record-again'),
+
+                // Gaveta de Ajustes
+                settingsSheet: document.getElementById('settings-sheet'),
+                settingsBackdrop: document.getElementById('settings-backdrop'),
+                btnCloseSettingsSheet: document.getElementById('btn-close-settings-sheet'),
+                sheetOpacitySlider: document.getElementById('sheet-opacity-slider'),
+                sheetOpacityVal: document.getElementById('sheet-opacity-val'),
+                sheetSpeedSlider: document.getElementById('sheet-speed-slider'),
+                sheetSpeedVal: document.getElementById('sheet-speed-val'),
+                sheetFontSlider: document.getElementById('sheet-font-slider'),
+                sheetFontVal: document.getElementById('sheet-font-val'),
+                guidePosBtns: document.querySelectorAll('.guide-pos-btn'),
+                resBtns: document.querySelectorAll('.res-btn'),
+                cdBtns: document.querySelectorAll('.cd-btn'),
+                btnSheetMirrorH: document.getElementById('btn-sheet-mirror-h'),
+                btnSheetMirrorV: document.getElementById('btn-sheet-mirror-v'),
+
+                // Gaveta de Roteiros
+                scriptsSheet: document.getElementById('scripts-sheet'),
+                scriptsBackdrop: document.getElementById('scripts-backdrop'),
+                btnSheetNewScript: document.getElementById('btn-sheet-new-script'),
+                mobileScriptsList: document.getElementById('mobile-scripts-list')
+            };
+
+            // =================================================================
+            // 1. NOTIFICAÇÕES TOAST & SCREEN WAKE LOCK
+            // =================================================================
+            function showToast(msg) {
+                const div = document.createElement('div');
+                div.className = 'px-4 py-2.5 rounded-2xl bg-surfaceLight/95 border border-zinc-700 text-xs font-semibold text-white shadow-2xl backdrop-blur-md transition-all duration-300 opacity-0 -translate-y-2 text-center';
+                div.textContent = msg;
+                el.toastBox.innerHTML = '';
+                el.toastBox.appendChild(div);
+
+                requestAnimationFrame(() => div.classList.remove('opacity-0', '-translate-y-2'));
+                setTimeout(() => {
+                    div.classList.add('opacity-0', '-translate-y-2');
+                    setTimeout(() => div.remove(), 300);
+                }, 2500);
+            }
+
+            async function requestWakeLock() {
+                try {
+                    if ('wakeLock' in navigator) {
+                        wakeLockSentinel = await navigator.wakeLock.request('screen');
+                    }
+                } catch (e) {}
+            }
+
+            function releaseWakeLock() {
+                if (wakeLockSentinel) {
+                    wakeLockSentinel.release().catch(() => {});
+                    wakeLockSentinel = null;
+                }
+            }
+
+            document.addEventListener('visibilitychange', () => {
+                if (document.visibilityState === 'visible' && state.isStudioOpen) {
+                    requestWakeLock();
+                }
+            });
+
+            // =================================================================
+            // 2. GERENCIAMENTO DE CÂMERA (GETUSERMEDIA + FALLBACK)
+            // =================================================================
+            async function initCameraStream() {
+                stopCameraStream();
+                el.cameraErrorBanner.classList.add('hidden');
+
+                if (!state.cameraEnabled) {
+                    el.cameraPreview.classList.add('hidden');
+                    updateCameraButtonsUI();
+                    return false;
+                }
+
+                // Verifica contexto seguro e suporte da API
+                if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                    handleCameraError(
+                        'Câmera não suportada neste contexto',
+                        'O acesso à câmera exige conexão segura (HTTPS) ou navegador compatível. Usando modo Apenas Texto.'
+                    );
+                    return false;
+                }
+
+                const constraints = {
+                    audio: {
+                        echoCancellation: true,
+                        noiseSuppression: true
+                    },
+                    video: {
+                        facingMode: { ideal: state.facingMode },
+                        width: { ideal: state.resolution === 1080 ? 1920 : 1280 },
+                        height: { ideal: state.resolution === 1080 ? 1080 : 720 }
+                    }
+                };
+
+                try {
+                    mediaStream = await navigator.mediaDevices.getUserMedia(constraints);
+                    el.cameraPreview.srcObject = mediaStream;
+                    el.cameraPreview.classList.remove('hidden');
+
+                    // Espelha o preview APENAS quando estiver na câmera frontal (o vídeo gravado permanece normal)
+                    if (state.facingMode === 'user') {
+                        el.cameraPreview.classList.add('cam-mirror-front');
+                    } else {
+                        el.cameraPreview.classList.remove('cam-mirror-front');
+                    }
+
+                    await el.cameraPreview.play().catch(() => {});
+                    updateCameraButtonsUI();
+                    return true;
+                } catch (err) {
+                    console.warn('Erro ao acessar câmera:', err);
+                    let title = 'Modo Apenas Texto Ativo';
+                    let message = 'Não foi possível acessar a câmera. Você pode usar o teleprompter com fundo preto.';
+
+                    if (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError') {
+                        title = 'Permissão de Câmera Negada';
+                        message = 'Libere o acesso à câmera e microfone nas configurações do navegador para gravar vídeos, ou continue no modo Apenas Texto.';
+                    } else if (err.name === 'NotFoundError' || err.name === 'DevicesNotFoundError') {
+                        title = 'Câmera não encontrada';
+                        message = 'Nenhuma câmera detectada neste dispositivo. Continuando no modo Apenas Texto.';
+                    } else if (err.name === 'NotReadableError' || err.name === 'TrackStartError') {
+                        title = 'Câmera em uso';
+                        message = 'Outro aplicativo está usando a câmera no momento.';
+                    }
+
+                    handleCameraError(title, message);
+                    return false;
+                }
+            }
+
+            function handleCameraError(title, msg) {
+                state.cameraEnabled = false;
+                el.cameraPreview.classList.add('hidden');
+                el.cameraErrorTitle.textContent = title;
+                el.cameraErrorMsg.textContent = msg;
+                el.cameraErrorBanner.classList.remove('hidden');
+                updateCameraButtonsUI();
+            }
+
+            function stopCameraStream() {
+                if (mediaStream) {
+                    mediaStream.getTracks().forEach(track => track.stop());
+                    mediaStream = null;
+                }
+                el.cameraPreview.srcObject = null;
+            }
+
+            function updateCameraButtonsUI() {
+                if (state.cameraEnabled && mediaStream) {
+                    el.btnToggleCamera.classList.add('text-amberStudio', 'border-amberStudio/40');
+                    el.btnToggleCamera.classList.remove('text-zinc-500', 'border-white/15');
+                    el.iconCamState.innerHTML = '<path d="m22 8-6 4 6 4V8Z"/><rect width="14" height="12" x="2" y="6" rx="2" ry="2"/>';
+                    el.btnSwitchCamera.classList.remove('opacity-40', 'pointer-events-none');
+                } else {
+                    el.btnToggleCamera.classList.remove('text-amberStudio', 'border-amberStudio/40');
+                    el.btnToggleCamera.classList.add('text-zinc-500', 'border-white/15');
+                    el.iconCamState.innerHTML = '<path d="M10.66 6H14a2 2 0 0 1 2 2v2.34l1 1L22 8v8"/><path d="M16 16a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h2l10 10Z"/><line x1="2" x2="22" y1="2" y2="22"/>';
+                    el.btnSwitchCamera.classList.add('opacity-40', 'pointer-events-none');
+                }
+            }
+
+            // =================================================================
+            // 3. GRAVAÇÃO DE VÍDEO (MEDIARECORDER MULTIPLATAFORMA iOS / ANDROID)
+            // =================================================================
+            function getSupportedMimeType() {
+                const candidates = [
+                    'video/mp4;codecs=avc1,mp4a',
+                    'video/mp4',
+                    'video/webm;codecs=vp9,opus',
+                    'video/webm;codecs=vp8,opus',
+                    'video/webm'
+                ];
+                if (typeof MediaRecorder === 'undefined') return '';
+                for (const type of candidates) {
+                    if (MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(type)) {
+                        return type;
+                    }
+                }
+                return '';
+            }
+
+            function startVideoRecording() {
+                if (!mediaStream || !state.cameraEnabled) {
+                    showToast('Ative a câmera para gravar vídeo');
+                    return false;
+                }
+
+                recordedChunks = [];
+                const mime = getSupportedMimeType();
+                recordedMimeType = mime || 'video/webm';
+                recordedExtension = recordedMimeType.includes('mp4') ? 'mp4' : 'webm';
+
+                try {
+                    const options = mime ? { mimeType: mime, videoBitsPerSecond: 4000000 } : {};
+                    mediaRecorder = new MediaRecorder(mediaStream, options);
+                } catch (e) {
+                    try {
+                        mediaRecorder = new MediaRecorder(mediaStream);
+                    } catch (err) {
+                        showToast('Gravação não suportada neste navegador');
+                        return false;
+                    }
+                }
+
+                mediaRecorder.ondataavailable = (event) => {
+                    if (event.data && event.data.size > 0) {
+                        recordedChunks.push(event.data);
+                    }
+                };
+
+                mediaRecorder.onstop = () => {
+                    if (recordedChunks.length === 0) return;
+                    recordedBlob = new Blob(recordedChunks, { type: recordedMimeType });
+                    if (recordedBlobUrl) URL.revokeObjectURL(recordedBlobUrl);
+                    recordedBlobUrl = URL.createObjectURL(recordedBlob);
+                    openReviewModal();
+                };
+
+                mediaRecorder.start(250);
+                state.isRecording = true;
+                startRecTimer();
+                updateRecordButtonUI();
+                return true;
+            }
+
+            function stopVideoRecording() {
+                if (!state.isRecording) return;
+                state.isRecording = false;
+                stopRecTimer();
+                updateRecordButtonUI();
+                pauseTextScrolling();
+
+                if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+                    try {
+                        mediaRecorder.stop();
+                    } catch (e) {}
+                }
+            }
+
+            function startRecTimer() {
+                recSeconds = 0;
+                el.recTimerText.textContent = '00:00';
+                el.recDot.className = 'w-2.5 h-2.5 rounded-full bg-recRed animate-pulse';
+                el.recTimerPill.classList.add('border-recRed/60');
+
+                clearInterval(recTimerInterval);
+                recTimerInterval = setInterval(() => {
+                    recSeconds++;
+                    const m = Math.floor(recSeconds / 60);
+                    const s = recSeconds % 60;
+                    el.recTimerText.textContent = `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+                }, 1000);
+            }
+
+            function stopRecTimer() {
+                clearInterval(recTimerInterval);
+                el.recDot.className = 'w-2.5 h-2.5 rounded-full bg-zinc-500';
+                el.recTimerPill.classList.remove('border-recRed/60');
+            }
+
+            function updateRecordButtonUI() {
+                if (state.isRecording) {
+                    el.btnRecordToggle.classList.add('rec-recording');
+                    // Bloqueia troca de câmera enquanto grava para não quebrar o stream
+                    el.btnSwitchCamera.classList.add('opacity-40', 'pointer-events-none');
+                    el.btnToggleCamera.classList.add('opacity-40', 'pointer-events-none');
+                } else {
+                    el.btnRecordToggle.classList.remove('rec-recording');
+                    el.btnToggleCamera.classList.remove('opacity-40', 'pointer-events-none');
+                    if (state.cameraEnabled && mediaStream) {
+                        el.btnSwitchCamera.classList.remove('opacity-40', 'pointer-events-none');
+                    }
+                }
+            }
+
+            // =================================================================
+            // 4. MODAL DE REVISÃO, DOWNLOAD E COMPARTILHAMENTO NATIVO
+            // =================================================================
+            function openReviewModal() {
+                if (!recordedBlobUrl) return;
+                el.recordedVideoPlayer.src = recordedBlobUrl;
+                const sizeMB = (recordedBlob.size / (1024 * 1024)).toFixed(1);
+                el.reviewMetaInfo.textContent = `Duração: ${el.recTimerText.textContent} • Tamanho: ${sizeMB} MB (${recordedExtension.toUpperCase()})`;
+
+                el.reviewModal.classList.remove('hidden');
+                el.reviewModal.classList.add('flex');
+            }
+
+            function closeReviewModal(discard = false) {
+                el.recordedVideoPlayer.pause();
+                el.recordedVideoPlayer.removeAttribute('src');
+                el.recordedVideoPlayer.load();
+                el.reviewModal.classList.add('hidden');
+                el.reviewModal.classList.remove('flex');
+
+                if (discard && recordedBlobUrl) {
+                    URL.revokeObjectURL(recordedBlobUrl);
+                    recordedBlobUrl = null;
+                    recordedBlob = null;
+                }
+                el.recTimerText.textContent = '00:00';
+            }
+
+            el.btnDownloadVideo.addEventListener('click', () => {
+                if (!recordedBlobUrl) return;
+                const a = document.createElement('a');
+                const safeTitle = (el.scriptTitleInput.value.trim() || 'teleprompter-video')
+                    .toLowerCase()
+                    .replace(/[^a-z0-9]+/g, '-');
+                a.href = recordedBlobUrl;
+                a.download = `${safeTitle}-${Date.now()}.${recordedExtension}`;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                showToast('Salvando vídeo no aparelho...');
+            });
+
+            el.btnShareVideo.addEventListener('click', async () => {
+                if (!recordedBlob) return;
+                const fileName = `teleprompter-${Date.now()}.${recordedExtension}`;
+                const file = new File([recordedBlob], fileName, { type: recordedMimeType });
+
+                if (navigator.canShare && navigator.canShare({ files: [file] })) {
+                    try {
+                        await navigator.share({
+                            files: [file],
+                            title: el.scriptTitleInput.value || 'Vídeo Teleprompter'
+                        });
+                    } catch (err) {
+                        if (err.name !== 'AbortError') {
+                            showToast('Não foi possível compartilhar. Use "Salvar Vídeo".');
+                        }
+                    }
+                } else {
+                    showToast('Compartilhamento direto indisponível. Use "Salvar Vídeo".');
+                }
+            });
+
+            el.btnDiscardVideo.addEventListener('click', () => {
+                closeReviewModal(true);
+                showToast('Gravação descartada');
+            });
+
+            el.btnRecordAgain.addEventListener('click', () => {
+                closeReviewModal(false);
+            });
+
+            // =================================================================
+            // 5. MOTOR DE ROLAGEM DO TELEPROMPTER (60FPS) E CONTAGEM REGRESSIVA
+            // =================================================================
+            function scrollRenderLoop(now) {
+                if (!state.isScrolling) return;
+
+                if (!lastFrameTime) lastFrameTime = now;
+                const dt = (now - lastFrameTime) / 1000;
+                lastFrameTime = now;
+
+                if (!isUserTouching) {
+                    const pxPerSec = Math.pow(state.speed, 1.32) * 0.85;
+                    const fontScale = state.fontSize / 36;
+                    state.scrollSubPixel += pxPerSec * fontScale * dt;
+
+                    if (state.scrollSubPixel >= 1) {
+                        const step = Math.floor(state.scrollSubPixel);
+                        el.prompterScroller.scrollTop += step;
+                        state.scrollSubPixel -= step;
+                    }
+                }
+
+                updateScrollProgress();
+
+                const maxScroll = el.prompterScroller.scrollHeight - el.prompterScroller.clientHeight;
+                if (el.prompterScroller.scrollTop >= maxScroll - 2) {
+                    pauseTextScrolling();
+                    return;
+                }
+
+                rafId = requestAnimationFrame(scrollRenderLoop);
+            }
+
+            function startTextScrolling() {
+                if (state.isScrolling) return;
+
+                const maxScroll = el.prompterScroller.scrollHeight - el.prompterScroller.clientHeight;
+                if (el.prompterScroller.scrollTop >= maxScroll - 5) {
+                    el.prompterScroller.scrollTop = 0;
+                }
+
+                state.isScrolling = true;
+                lastFrameTime = null;
+                state.scrollSubPixel = 0;
+                updateTextToggleUI();
+                rafId = requestAnimationFrame(scrollRenderLoop);
+            }
+
+            function pauseTextScrolling() {
+                state.isScrolling = false;
+                if (rafId) {
+                    cancelAnimationFrame(rafId);
+                    rafId = null;
+                }
+                updateTextToggleUI();
+            }
+
+            function updateTextToggleUI() {
+                if (state.isScrolling) {
+                    el.textToggleIcon.innerHTML = '<rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/>';
+                    el.textToggleLabel.textContent = 'Pausar';
+                } else {
+                    el.textToggleIcon.innerHTML = '<polygon points="5 3 19 12 5 21 5 3"/>';
+                    el.textToggleLabel.textContent = 'Rolar';
+                }
+            }
+
+            function triggerTapFeedback(isNowScrolling) {
+                el.tapFeedbackIcon.classList.remove('hidden');
+                el.tapFeedbackIcon.classList.add('flex');
+                el.tapFeedbackSvg.innerHTML = isNowScrolling
+                    ? '<polygon points="5 3 19 12 5 21 5 3"/>'
+                    : '<rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/>';
+
+                const box = el.tapFeedbackIcon.firstElementChild;
+                box.classList.remove('animate-tap-feedback');
+                void box.offsetWidth;
+                box.classList.add('animate-tap-feedback');
+
+                setTimeout(() => {
+                    el.tapFeedbackIcon.classList.add('hidden');
+                    el.tapFeedbackIcon.classList.remove('flex');
+                }, 550);
+            }
+
+            function runCountdownThen(callback) {
+                if (state.countdown <= 0) {
+                    callback();
+                    return;
+                }
+
+                let count = state.countdown;
+                el.countdownDigit.textContent = count;
+                el.countdownLayer.classList.remove('hidden');
+                el.countdownLayer.classList.add('flex');
+
+                clearInterval(countdownInterval);
+                countdownInterval = setInterval(() => {
+                    count--;
+                    if (count > 0) {
+                        el.countdownDigit.textContent = count;
+                    } else {
+                        cancelCountdown();
+                        callback();
+                    }
+                }, 1000);
+            }
+
+            function cancelCountdown() {
+                clearInterval(countdownInterval);
+                el.countdownLayer.classList.add('hidden');
+                el.countdownLayer.classList.remove('flex');
+            }
+
+            // Ação do Botão REC Principal
+            function handleRecordButtonClick() {
+                if (!el.countdownLayer.classList.contains('hidden')) {
+                    cancelCountdown();
+                    return;
+                }
+
+                if (state.isRecording) {
+                    stopVideoRecording();
+                    return;
+                }
+
+                if (!state.cameraEnabled || !mediaStream) {
+                    showToast('Câmera desligada. Ative a câmera no topo para gravar.');
+                    return;
+                }
+
+                const beginSession = () => {
+                    const started = startVideoRecording();
+                    if (started) {
+                        startTextScrolling();
+                    }
+                };
+
+                runCountdownThen(beginSession);
+            }
+
+            // =================================================================
+            // 6. GESTOS TÁTEIS (TOQUE PAUSAR, ARRASTAR REPOSICIONAR, PINÇA ZOOM)
+            // =================================================================
+            function getPinchDist(touches) {
+                return Math.hypot(
+                    touches[0].clientX - touches[1].clientX,
+                    touches[0].clientY - touches[1].clientY
+                );
+            }
+
+            el.prompterScroller.addEventListener('touchstart', (e) => {
+                clearTimeout(touchResumeTimeout);
+                if (e.touches.length === 2) {
+                    initialPinchDistance = getPinchDist(e.touches);
+                    initialPinchFont = state.fontSize;
+                    touchMoved = true;
+                } else if (e.touches.length === 1) {
+                    isUserTouching = true;
+                    touchStartY = e.touches[0].clientY;
+                    touchMoved = false;
+                }
+            }, { passive: true });
+
+            el.prompterScroller.addEventListener('touchmove', (e) => {
+                if (e.touches.length === 2 && initialPinchDistance) {
+                    const scale = getPinchDist(e.touches) / initialPinchDistance;
+                    const nextFont = Math.min(68, Math.max(22, Math.round(initialPinchFont * scale)));
+                    if (nextFont !== state.fontSize) {
+                        state.fontSize = nextFont;
+                        syncStudioUI();
+                    }
+                    touchMoved = true;
+                } else if (e.touches.length === 1) {
+                    if (Math.abs(e.touches[0].clientY - touchStartY) > 8) {
+                        touchMoved = true;
+                        if (state.isScrolling && !wasScrollingBeforeTouch) {
+                            wasScrollingBeforeTouch = true;
+                        }
+                    }
+                }
+            }, { passive: true });
+
+            el.prompterScroller.addEventListener('touchend', (e) => {
+                if (e.touches.length < 2) {
+                    initialPinchDistance = null;
+                    savePrefs();
+                }
+                if (e.touches.length === 0) {
+                    isUserTouching = false;
+                    if (wasScrollingBeforeTouch) {
+                        touchResumeTimeout = setTimeout(() => {
+                            wasScrollingBeforeTouch = false;
+                            lastFrameTime = null;
+                        }, 650);
+                    }
+                }
+            }, { passive: true });
+
+            el.prompterScroller.addEventListener('click', () => {
+                if (touchMoved) {
+                    touchMoved = false;
+                    return;
+                }
+                if (state.isScrolling) {
+                    pauseTextScrolling();
+                    triggerTapFeedback(false);
+                } else {
+                    startTextScrolling();
+                    triggerTapFeedback(true);
+                }
+            });
+
+            el.prompterScroller.addEventListener('scroll', updateScrollProgress, { passive: true });
+
+            function updateScrollProgress() {
+                const maxScroll = el.prompterScroller.scrollHeight - el.prompterScroller.clientHeight;
+                const pct = maxScroll > 0 ? Math.min(100, Math.max(0, Math.round((el.prompterScroller.scrollTop / maxScroll) * 100))) : 0;
+                el.hudProgressPct.textContent = `${pct}%`;
+            }
+
+            // =================================================================
+            // 7. PERSISTÊNCIA LOCAL E EDITOR DE ROTEIROS
+            // =================================================================
+            function loadData() {
+                try {
+                    const savedPrefs = JSON.parse(localStorage.getItem(STORAGE_PREFS));
+                    if (savedPrefs) {
+                        state = {
+                            ...state,
+                            ...savedPrefs,
+                            isStudioOpen: false,
+                            isScrolling: false,
+                            isRecording: false
+                        };
+                    }
+                    const savedScripts = JSON.parse(localStorage.getItem(STORAGE_SCRIPTS));
+                    if (savedScripts && Array.isArray(savedScripts) && savedScripts.length > 0) {
+                        state.scripts = savedScripts;
+                        state.activeId = savedScripts[0].id;
+                    } else {
+                        const initial = {
+                            id: Date.now().toString(),
+                            title: 'Roteiro de Gravação',
+                            content: SAMPLE_SCRIPT
+                        };
+                        state.scripts = [initial];
+                        state.activeId = initial.id;
+                        saveScripts();
+                    }
+                } catch (e) {}
+            }
+
+            function savePrefs() {
+                try {
+                    localStorage.setItem(STORAGE_PREFS, JSON.stringify({
+                        facingMode: state.facingMode,
+                        resolution: state.resolution,
+                        overlayOpacity: state.overlayOpacity,
+                        speed: state.speed,
+                        fontSize: state.fontSize,
+                        guidePos: state.guidePos,
+                        countdown: state.countdown,
+                        mirrorH: state.mirrorH,
+                        mirrorV: state.mirrorV
+                    }));
+                } catch (e) {}
+            }
+
+            function saveScripts() {
+                try {
+                    localStorage.setItem(STORAGE_SCRIPTS, JSON.stringify(state.scripts));
+                } catch (e) {}
+            }
+
+            function selectScript(id) {
+                const found = state.scripts.find(s => s.id === id);
+                if (!found) return;
+                state.activeId = found.id;
+                el.scriptTitleInput.value = found.title;
+                el.currentScriptBadge.textContent = found.title || 'Sem título';
+                el.scriptTextarea.value = found.content;
+                updateEditorStats();
+                renderScriptsList();
+            }
+
+            function saveCurrentScript() {
+                const title = el.scriptTitleInput.value.trim() || 'Roteiro sem título';
+                const content = el.scriptTextarea.value;
+                el.currentScriptBadge.textContent = title;
+
+                const idx = state.scripts.findIndex(s => s.id === state.activeId);
+                if (idx !== -1) {
+                    state.scripts[idx].title = title;
+                    state.scripts[idx].content = content;
+                }
+                saveScripts();
+            }
+
+            function createNewScript() {
+                saveCurrentScript();
+                const item = {
+                    id: Date.now().toString(),
+                    title: `Roteiro #${state.scripts.length + 1}`,
+                    content: ''
+                };
+                state.scripts.unshift(item);
+                saveScripts();
+                selectScript(item.id);
+                closeSheet(el.scriptsSheet);
+                el.scriptTextarea.focus();
+                showToast('Novo roteiro criado');
+            }
+
+            function deleteScript(id) {
+                if (state.scripts.length <= 1) {
+                    showToast('Mantenha pelo menos 1 roteiro');
+                    return;
+                }
+                state.scripts = state.scripts.filter(s => s.id !== id);
+                saveScripts();
+                if (state.activeId === id) selectScript(state.scripts[0].id);
+                else renderScriptsList();
+                showToast('Roteiro excluído');
+            }
+
+            function renderScriptsList() {
+                el.mobileScriptsList.innerHTML = '';
+                state.scripts.forEach(item => {
+                    const active = item.id === state.activeId;
+                    const words = item.content.trim() ? item.content.trim().split(/\s+/).length : 0;
+
+                    const row = document.createElement('div');
+                    row.className = `p-3.5 rounded-2xl border flex items-center justify-between gap-3 transition ${
+                        active
+                            ? 'bg-amberStudio/15 border-amberStudio text-white'
+                            : 'bg-surfaceLight border-zinc-800 text-zinc-300 active:bg-zinc-700'
+                    }`;
+
+                    row.innerHTML = `
+                        <div class="flex-1 overflow-hidden">
+                            <p class="font-bold text-sm truncate">${item.title || 'Sem título'}</p>
+                            <p class="text-xs text-zinc-400 mt-0.5">${words} palavras</p>
+                        </div>
+                        ${state.scripts.length > 1 ? `
+                        <button class="del-btn w-11 h-11 rounded-xl bg-black/40 active:bg-red-500/20 text-zinc-400 active:text-red-400 flex items-center justify-center shrink-0" aria-label="Excluir">
+                            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
+                        </button>` : ''}
+                    `;
+
+                    row.addEventListener('click', (e) => {
+                        if (e.target.closest('.del-btn')) return;
+                        selectScript(item.id);
+                        closeSheet(el.scriptsSheet);
+                    });
+
+                    const delBtn = row.querySelector('.del-btn');
+                    if (delBtn) {
+                        delBtn.addEventListener('click', (e) => {
+                            e.stopPropagation();
+                            deleteScript(item.id);
+                        });
+                    }
+
+                    el.mobileScriptsList.appendChild(row);
+                });
+            }
+
+            function updateEditorStats() {
+                const txt = el.scriptTextarea.value.trim();
+                const words = txt ? txt.split(/\s+/).length : 0;
+                el.statWords.textContent = words;
+
+                const wpm = Math.max(60, Math.round(70 + state.speed * 1.8));
+                const totalSec = Math.round((words / wpm) * 60);
+                const m = Math.floor(totalSec / 60);
+                const s = totalSec % 60;
+                el.statTime.textContent = `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+            }
+
+            // =================================================================
+            // 8. SINCRONIZAÇÃO VISUAL E TRANSIÇÕES ENTRE TELAS
+            // =================================================================
+            function syncStudioUI() {
+                // Opacidade do Overlay sobre a câmera
+                const alpha = (state.overlayOpacity / 100).toFixed(2);
+                el.cameraContrastOverlay.style.backgroundColor = `rgba(0, 0, 0, ${alpha})`;
+                el.sheetOpacitySlider.value = state.overlayOpacity;
+                el.sheetOpacityVal.textContent = `${state.overlayOpacity}%`;
+                el.hudOpacityBadge.textContent = `${state.overlayOpacity}%`;
+
+                // Velocidade
+                const speedStr = (state.speed / 10).toFixed(1) + 'x';
+                el.sheetSpeedSlider.value = state.speed;
+                el.sheetSpeedVal.textContent = speedStr;
+                el.hudSpeedBadge.textContent = speedStr;
+
+                // Fonte
+                el.sheetFontSlider.value = state.fontSize;
+                el.sheetFontVal.textContent = `${state.fontSize}px`;
+                el.prompterTextDisplay.style.fontSize = `${state.fontSize}px`;
+
+                // Posição da Linha Guia (Olho na lente)
+                el.cameraGuideLine.style.top = `${state.guidePos}%`;
+                el.spacerTop.style.height = `${state.guidePos}vh`;
+                el.guidePosBtns.forEach(btn => {
+                    const active = parseInt(btn.dataset.guidePos, 10) === state.guidePos;
+                    btn.className = `guide-pos-btn min-h-[48px] rounded-xl border text-xs font-semibold transition ${
+                        active ? 'bg-amberStudio text-black border-amberStudio font-bold' : 'bg-surfaceLight text-zinc-300 border-zinc-800'
+                    }`;
+                });
+
+                // Resolução
+                el.resBtns.forEach(btn => {
+                    const active = parseInt(btn.dataset.resVal, 10) === state.resolution;
+                    btn.className = `res-btn min-h-[48px] rounded-xl border text-xs font-semibold transition ${
+                        active ? 'bg-amberStudio text-black border-amberStudio font-bold' : 'bg-surfaceLight text-zinc-300 border-zinc-800'
+                    }`;
+                });
+
+                // Contagem Regressiva
+                el.cdBtns.forEach(btn => {
+                    const active = parseInt(btn.dataset.cdVal, 10) === state.countdown;
+                    btn.className = `cd-btn min-h-[48px] rounded-xl border text-xs font-semibold transition ${
+                        active ? 'bg-amberStudio text-black border-amberStudio font-bold' : 'bg-surfaceLight text-zinc-300 border-zinc-800'
+                    }`;
+                });
+
+                // Espelhamento do texto (Beam splitter)
+                el.prompterMirrorBox.classList.remove('text-mirror-h', 'text-mirror-v', 'text-mirror-both');
+                if (state.mirrorH && state.mirrorV) el.prompterMirrorBox.classList.add('text-mirror-both');
+                else if (state.mirrorH) el.prompterMirrorBox.classList.add('text-mirror-h');
+                else if (state.mirrorV) el.prompterMirrorBox.classList.add('text-mirror-v');
+
+                el.btnSheetMirrorH.className = `min-h-[48px] px-3 rounded-xl border text-xs font-semibold flex items-center justify-center gap-2 transition ${
+                    state.mirrorH ? 'bg-amberStudio text-black border-amberStudio font-bold' : 'bg-surfaceLight text-zinc-300 border-zinc-800'
+                }`;
+                el.btnSheetMirrorV.className = `min-h-[48px] px-3 rounded-xl border text-xs font-semibold flex items-center justify-center gap-2 transition ${
+                    state.mirrorV ? 'bg-amberStudio text-black border-amberStudio font-bold' : 'bg-surfaceLight text-zinc-300 border-zinc-800'
+                }`;
+
+                updateEditorStats();
+            }
+
+            async function openStudio() {
+                const text = el.scriptTextarea.value.trim();
+                if (!text) {
+                    showToast('Digite ou cole um roteiro antes de abrir');
+                    el.scriptTextarea.focus();
+                    return;
+                }
+
+                saveCurrentScript();
+                el.prompterTextDisplay.textContent = el.scriptTextarea.value;
+
+                state.isStudioOpen = true;
+                state.cameraEnabled = true;
+                el.editorView.classList.add('hidden');
+                el.studioView.classList.remove('hidden');
+                el.studioView.classList.add('flex');
+
+                el.prompterScroller.scrollTop = 0;
+                updateScrollProgress();
+                syncStudioUI();
+                updateTextToggleUI();
+                requestWakeLock();
+
+                await initCameraStream();
+            }
+
+            function closeStudio() {
+                if (state.isRecording) {
+                    stopVideoRecording();
+                }
+                pauseTextScrolling();
+                cancelCountdown();
+                stopCameraStream();
+                releaseWakeLock();
+
+                state.isStudioOpen = false;
+                el.studioView.classList.add('hidden');
+                el.studioView.classList.remove('flex');
+                el.editorView.classList.remove('hidden');
+            }
+
+            function openSheet(sheetEl) {
+                sheetEl.classList.remove('sheet-closed', 'pointer-events-none');
+            }
+
+            function closeSheet(sheetEl) {
+                sheetEl.classList.add('sheet-closed', 'pointer-events-none');
+            }
+
+            // =================================================================
+            // 9. EVENT LISTENERS DOS CONTROLES
+            // =================================================================
+            let saveTimeout = null;
+            el.scriptTextarea.addEventListener('input', () => {
+                updateEditorStats();
+                clearTimeout(saveTimeout);
+                saveTimeout = setTimeout(saveCurrentScript, 900);
+            });
+
+            el.scriptTitleInput.addEventListener('input', () => {
+                clearTimeout(saveTimeout);
+                saveTimeout = setTimeout(saveCurrentScript, 800);
+            });
+
+            el.btnPasteClipboard.addEventListener('click', async () => {
+                try {
+                    if (navigator.clipboard && navigator.clipboard.readText) {
+                        const txt = await navigator.clipboard.readText();
+                        if (txt) {
+                            el.scriptTextarea.value = txt;
+                            updateEditorStats();
+                            saveCurrentScript();
+                            showToast('Texto colado!');
+                        } else {
+                            showToast('Área de transferência vazia');
+                        }
+                    } else {
+                        el.scriptTextarea.focus();
+                        showToast('Toque e segure no campo para colar');
+                    }
+                } catch (e) {
+                    el.scriptTextarea.focus();
+                    showToast('Toque e segure no campo para colar');
+                }
+            });
+
+            el.btnSampleText.addEventListener('click', () => {
+                el.scriptTitleInput.value = 'Roteiro de Exemplo';
+                el.scriptTextarea.value = SAMPLE_SCRIPT;
+                updateEditorStats();
+                saveCurrentScript();
+                showToast('Roteiro de exemplo carregado');
+            });
+
+            el.btnClearEditor.addEventListener('click', () => {
+                if (!el.scriptTextarea.value) return;
+                el.scriptTextarea.value = '';
+                updateEditorStats();
+                saveCurrentScript();
+                showToast('Editor limpo');
+            });
+
+            // Gaveta de Roteiros
+            el.btnOpenScriptsSheet.addEventListener('click', () => {
+                saveCurrentScript();
+                renderScriptsList();
+                openSheet(el.scriptsSheet);
+            });
+            el.scriptsBackdrop.addEventListener('click', () => closeSheet(el.scriptsSheet));
+            el.btnSheetNewScript.addEventListener('click', createNewScript);
+            el.btnQuickNew.addEventListener('click', createNewScript);
+
+            // Navegação Estúdio
+            el.btnLaunchStudio.addEventListener('click', openStudio);
+            el.btnCloseStudio.addEventListener('click', closeStudio);
+
+            // Controles de Câmera no Estúdio
+            el.btnToggleCamera.addEventListener('click', async () => {
+                if (state.isRecording) return;
+                state.cameraEnabled = !state.cameraEnabled;
+                if (state.cameraEnabled) {
+                    await initCameraStream();
+                } else {
+                    stopCameraStream();
+                    el.cameraPreview.classList.add('hidden');
+                    updateCameraButtonsUI();
+                    showToast('Câmera desligada (Modo Apenas Texto)');
+                }
+            });
+
+            el.btnSwitchCamera.addEventListener('click', async () => {
+                if (state.isRecording || !state.cameraEnabled) return;
+                state.facingMode = state.facingMode === 'user' ? 'environment' : 'user';
+                savePrefs();
+                await initCameraStream();
+                showToast(state.facingMode === 'user' ? 'Câmera Frontal' : 'Câmera Traseira');
+            });
+
+            el.btnRetryCamera.addEventListener('click', async () => {
+                state.cameraEnabled = true;
+                await initCameraStream();
+            });
+
+            el.btnDismissCamBanner.addEventListener('click', () => {
+                el.cameraErrorBanner.classList.add('hidden');
+            });
+
+            // Controles de Reprodução & Gravação
+            el.btnRecordToggle.addEventListener('click', handleRecordButtonClick);
+
+            el.btnTextToggle.addEventListener('click', () => {
+                if (state.isScrolling) pauseTextScrolling();
+                else startTextScrolling();
+            });
+
+            el.btnRestart.addEventListener('click', () => {
+                pauseTextScrolling();
+                el.prompterScroller.scrollTo({ top: 0, behavior: 'smooth' });
+                setTimeout(updateScrollProgress, 300);
+            });
+
+            el.btnSkipCountdown.addEventListener('click', () => {
+                cancelCountdown();
+                if (!state.isRecording && state.cameraEnabled && mediaStream) {
+                    const started = startVideoRecording();
+                    if (started) startTextScrolling();
+                } else {
+                    startTextScrolling();
+                }
+            });
+
+            // Gaveta de Ajustes
+            el.btnEditorSettings.addEventListener('click', () => openSheet(el.settingsSheet));
+            el.btnOpenSettingsSheet.addEventListener('click', () => openSheet(el.settingsSheet));
+            el.settingsBackdrop.addEventListener('click', () => closeSheet(el.settingsSheet));
+            el.btnCloseSettingsSheet.addEventListener('click', () => closeSheet(el.settingsSheet));
+
+            el.sheetOpacitySlider.addEventListener('input', (e) => {
+                state.overlayOpacity = parseInt(e.target.value, 10);
+                syncStudioUI();
+                savePrefs();
+            });
+
+            el.sheetSpeedSlider.addEventListener('input', (e) => {
+                state.speed = parseInt(e.target.value, 10);
+                syncStudioUI();
+                savePrefs();
+            });
+
+            el.sheetFontSlider.addEventListener('input', (e) => {
+                state.fontSize = parseInt(e.target.value, 10);
+                syncStudioUI();
+                savePrefs();
+            });
+
+            el.guidePosBtns.forEach(btn => {
+                btn.addEventListener('click', () => {
+                    state.guidePos = parseInt(btn.dataset.guidePos, 10);
+                    syncStudioUI();
+                    savePrefs();
+                });
+            });
+
+            el.resBtns.forEach(btn => {
+                btn.addEventListener('click', async () => {
+                    state.resolution = parseInt(btn.dataset.resVal, 10);
+                    syncStudioUI();
+                    savePrefs();
+                    if (state.isStudioOpen && state.cameraEnabled && !state.isRecording) {
+                        await initCameraStream();
+                    }
+                });
+            });
+
+            el.cdBtns.forEach(btn => {
+                btn.addEventListener('click', () => {
+                    state.countdown = parseInt(btn.dataset.cdVal, 10);
+                    syncStudioUI();
+                    savePrefs();
+                });
+            });
+
+            el.btnSheetMirrorH.addEventListener('click', () => {
+                state.mirrorH = !state.mirrorH;
+                syncStudioUI();
+                savePrefs();
+            });
+
+            el.btnSheetMirrorV.addEventListener('click', () => {
+                state.mirrorV = !state.mirrorV;
+                syncStudioUI();
+                savePrefs();
+            });
+
+            // Inicialização
+            loadData();
+            selectScript(state.activeId);
+            syncStudioUI();
+        });
+    </script>
+</body>
+</html>
